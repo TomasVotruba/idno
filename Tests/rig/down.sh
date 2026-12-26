@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Stop the local test rig started by up.sh, in whichever mode it runs, and delete its data: the
-# SQLite database or the MySQL container and its data volume, and this checkout's directory under
+# SQLite database or the MySQL container with its data, and this checkout's directory under
 # the system temp directory (see lib.sh). Safe to run when nothing is running, and it always completes its cleanup:
 # when the MySQL container cannot be stopped (Docker absent or not running) it says so and carries
 # on. configuration/config.ini is left as it is. The SQLite mode never runs docker.
@@ -38,8 +38,8 @@ fi
 
 case "$MODE" in
     mysql)
-        # -v: the data directory (the image's anonymous volume) goes too, so the next start, on
-        # whichever image, begins with an empty one.
+        # The data directory is in memory and goes with the container. -v: so does any anonymous volume
+        # of the image.
         if ! command -v docker > /dev/null 2>&1 || ! docker compose -f "$RIG_DIR/docker-compose.yml" down -v; then
             echo "warning: could not stop the test rig's MySQL container (docker compose down failed); cleaning up the rest." >&2
         fi

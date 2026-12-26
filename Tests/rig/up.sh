@@ -53,10 +53,10 @@ mkdir -p "$STATE_DIR/uploads" "$STATE_DIR/sessions"
 # The mode file is written only once the database is up, so a start that fails (Docker not running)
 # leaves nothing that a later start of the other mode would have to stop.
 if [ "$MODE" = mysql ]; then
-    # --renew-anon-volumes: whenever compose recreates the container (another image, or any change
-    # to the service in docker-compose.yml), it starts on an empty data directory, never the previous
-    # container's: the test data is gone and the schema is created again (below). A re-run that needs
-    # no new container keeps the running one and its data.
+    # The data directory is in memory (docker-compose.yml): whenever the container starts, it is empty
+    # and the schema is created again (below). A re-run that needs no new container keeps the running
+    # one and its data. --renew-anon-volumes: a container made before that had its data on an anonymous
+    # volume, which must not be carried over to the new one.
     IDNO_RIG_MYSQL_IMAGE="$MYSQL_IMAGE" docker compose -f "$RIG_DIR/docker-compose.yml" up -d --wait --renew-anon-volumes
     echo "$MYSQL_IMAGE" > "$MYSQL_IMAGE_FILE"
     echo "$MODE" > "$MODE_FILE"

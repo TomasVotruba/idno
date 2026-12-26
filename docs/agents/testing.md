@@ -141,11 +141,11 @@ composer console -- idno:import:mongo --target=sqlite:///data/new.sqlite   # mov
     whichever the image has). The image the database was started from
     is recorded in the per-checkout temporary directory (`mysql-image`; none recorded means
     `mysql:8.4`): `test:up:mysql` with another image stops the running database first (`down.sh`),
-    and the container is started with `--renew-anon-volumes`, so whenever compose recreates it (a new
-    image, or any change to the service in `docker-compose.yml`) it starts on an empty data directory
-    (the schema is created again, below), and the previous test data is gone; a re-run that needs no
-    new container keeps its data. `down.sh` removes the container's data volume
-    (`docker compose down -v`). MySQL 8.0 is still supported and is no longer run in CI: `IDNO_RIG_MYSQL_IMAGE=mysql:8.0 composer test:up:mysql` runs it.
+    and the container's data directory is in memory (`tmpfs` in `docker-compose.yml`), so whenever it
+    is stopped or compose recreates it (a new image, or any change to the service in
+    `docker-compose.yml`) it starts on an empty data directory (the schema is created again, below),
+    and the previous test data is gone; a re-run while it keeps running keeps its data. `down.sh`
+    removes the container and its data (`docker compose down -v`). MySQL 8.0 is still supported and is no longer run in CI: `IDNO_RIG_MYSQL_IMAGE=mysql:8.0 composer test:up:mysql` runs it.
     **MySQL 8.4** refuses foreign keys to a
     column that is not unique (`restrict_fk_on_non_standard_key` is on), as a managed 8.4 service does
     for a real 1.x database; 8.0 and MariaDB accept them. The 1.x fixture (`Tests/Upgrade/LegacyFixture`) allows such keys

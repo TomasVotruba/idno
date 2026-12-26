@@ -1,7 +1,7 @@
 # MySQL (or MariaDB) for the local test rig. Started by `composer test:up:mysql`.
 # IDNO_RIG_MYSQL_IMAGE selects the image (default mysql:8.4), e.g. mariadb:10.6; up.sh passes it.
-# The data directory is the image's anonymous volume: down.sh removes it (`down -v`), and up.sh
-# starts a container of another image on a new, empty one.
+# The data directory is in memory (tmpfs), as the tests create and drop many databases: it is empty
+# whenever the container starts, and gone when it stops.
 name: idno-test-rig
 services:
   db:
@@ -10,6 +10,8 @@ services:
       # MariaDB's image honours the MYSQL_* variables too.
       MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
       MYSQL_DATABASE: known_unittest
+    tmpfs:
+      - /var/lib/mysql
     ports:
       - "33306:3306"
     healthcheck:
