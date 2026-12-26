@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: ['*']
   push:
-    branches: [dev, stable, '2.x']
+    branches: ['trial-**']
 
 jobs:
   phpcs:
@@ -100,6 +100,11 @@ jobs:
       - name: Run PHPUnit
         run: composer test -- -c "$RUNNER_TEMP/phpunit-shard.xml"
 
+      - name: Trial - data directory
+        if: always()
+        run: |
+          docker exec idno-test-rig-db-1 df -h /var/lib/mysql || true
+          free -m
       - name: Show web server log on failure
         if: failure()
         run: tail -n 200 Tests/rig/.server.log 2>/dev/null || true
@@ -283,6 +288,11 @@ jobs:
       - name: Run PHPUnit
         run: composer test -- -c "$RUNNER_TEMP/phpunit-shard.xml"
 
+      - name: Trial - data directory
+        if: always()
+        run: |
+          docker exec idno-test-rig-db-1 df -h /var/lib/mysql || true
+          free -m
       - name: Show web server log on failure
         if: failure()
         run: tail -n 200 Tests/rig/.server.log 2>/dev/null || true
@@ -332,6 +342,11 @@ jobs:
       - name: Run PHPUnit
         run: composer test -- -c "$RUNNER_TEMP/phpunit-shard.xml"
 
+      - name: Trial - data directory
+        if: always()
+        run: |
+          docker exec idno-test-rig-db-1 df -h /var/lib/mysql || true
+          free -m
       - name: Show web server log on failure
         if: failure()
         run: tail -n 200 Tests/rig/.server.log 2>/dev/null || true
@@ -339,3 +354,35 @@ jobs:
       - name: Stop the test rig
         if: always()
         run: composer test:down
+
+  trial-rig:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        image: ['mysql:8.4', 'mariadb:10.6']
+    env:
+      IDNO_RIG_MYSQL_IMAGE: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: curl, dom, gd, json, libxml, mbstring, pdo, pdo_mysql, pdo_sqlite, session, simplexml, openssl, gettext, intl
+          tools: composer
+          coverage: none
+      - run: composer install --prefer-dist --no-progress
+      - name: Container of the old setup, then the new one
+        run: |
+          show() { docker inspect -f '{{json .Mounts}} {{json .HostConfig.Tmpfs}}' idno-test-rig-db-1; docker volume ls -q | wc -l; docker exec idno-test-rig-db-1 sh -c "df -h /var/lib/mysql | tail -1; c=mysql; command -v mysql >/dev/null || c=mariadb; \$c -uroot -e 'show tables in known_unittest' | wc -l"; }
+          cp Tests/rig/docker-compose.yml /tmp/new.yml
+          git show 28cfe89b85b891d03eb06aee887f50281ab38eea:Tests/rig/docker-compose.yml > Tests/rig/docker-compose.yml
+          composer test:up:mysql; echo OLD; show
+          cp /tmp/new.yml Tests/rig/docker-compose.yml
+          composer test:up:mysql; echo NEW; show
+          composer test:up:mysql; echo RERUN; show
+          docker stop idno-test-rig-db-1
+          composer test:up:mysql; echo AFTER STOP; show
+          curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8089/
+          composer test:down; docker volume ls -q | wc -l; docker ps -aq | wc -l
