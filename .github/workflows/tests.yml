@@ -4,249 +4,14 @@ on:
   pull_request:
     branches: ['*']
   push:
-    branches: [dev, stable, '2.x']
+    branches: ['trial-**']
 
 jobs:
-  phpcs:
-    name: PHP CodeSniffer
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Setup PHP
-        uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.4'
-          tools: composer
-          coverage: none
-
-      - name: Install dependencies
-        run: composer install --prefer-dist --no-progress --ignore-platform-req=ext-mongodb
-
-      - name: Run phpcs
-        run: vendor/bin/phpcs -n
-
-  unit:
-    # The dependency-free unit tier (Tests/Unit/, phpunit.unit.xml): nothing but PHP and Composer's
-    # autoloader, so no services, no configuration and no web server.
-    name: Unit tier (PHP ${{ matrix.php }})
-    runs-on: ubuntu-latest
-
-    strategy:
-      fail-fast: false
-      matrix:
-        php: ['8.4', '8.5']
-
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Setup PHP
-        uses: shivammathur/setup-php@v2
-        with:
-          php-version: ${{ matrix.php }}
-          extensions: >-
-            curl, dom, gd, json, libxml, mbstring, pdo, pdo_mysql, pdo_sqlite,
-            session, simplexml, openssl, gettext, intl
-          tools: composer
-          coverage: none
-
-      - name: Install dependencies
-        run: composer install --prefer-dist --no-progress
-
-      - name: Run the unit tier
-        run: composer test:unit
-
-  phpunit-sqlite:
-    # The whole suite on SQLite, through the local test rig exactly as a developer runs it
-    # (docs/developers/testing.md): `composer test:up` writes configuration/config.ini, creates the
-    # database file, creates the schema (bin/console idno:upgrade) and starts PHP's built-in web
-    # server on http://127.0.0.1:8089/; `composer test` runs PHPUnit against it. No service
-    # containers and no Docker.
-    name: PHPUnit (PHP ${{ matrix.php }} / sqlite, shard ${{ matrix.shard }} of 4)
-    runs-on: ubuntu-latest
-
-    strategy:
-      fail-fast: false
-      matrix:
-        php: ['8.4', '8.5']
-        shard: [1, 2, 3, 4]
-
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Setup PHP
-        uses: shivammathur/setup-php@v2
-        with:
-          php-version: ${{ matrix.php }}
-          extensions: >-
-            curl, dom, gd, json, libxml, mbstring, pdo, pdo_mysql, pdo_sqlite,
-            session, simplexml, openssl, gettext, intl
-          tools: composer
-          coverage: none
-
-      - name: Install dependencies
-        run: composer install --prefer-dist --no-progress
-
-      - name: Install system packages
-        run: sudo apt-get update && sudo apt-get install -y libxml2-utils
-
-      - name: Start the test rig (SQLite)
-        run: composer test:up
-
-      - name: Choose this shard's tests
-        run: php Tests/rig/shard.php ${{ matrix.shard }} 4 "$RUNNER_TEMP/phpunit-shard.xml"
-
-      - name: Run PHPUnit
-        run: composer test -- -c "$RUNNER_TEMP/phpunit-shard.xml"
-
-      - name: Show web server log on failure
-        if: failure()
-        run: tail -n 200 Tests/rig/.server.log 2>/dev/null || true
-
-      - name: Stop the test rig
-        if: always()
-        run: composer test:down
-
-  mongo-import:
-    # The MongoDB import (idno:import:mongo) end to end, against a real MongoDB: Tests/Import only, run
-    # twice, once into an SQLite target (the SQLite rig) and once into a MySQL one (a mysql:8.4 service,
-    # set up as the MySQL job below sets its database up). A developer runs the same two with
-    # composer test:mongo-import (Tests/rig/mongo-import.sh, in Docker). The MongoDB server requires a
-    # password, so that the test can check that the import never prints one. Each run must RUN the
-    # end-to-end test: Tests/rig/mongo-import-check.php fails the step when it was skipped.
-    name: MongoDB import (PHP 8.4)
-    runs-on: ubuntu-latest
-
-    services:
-      mongo:
-        image: mongo:6
-        env:
-          MONGO_INITDB_ROOT_USERNAME: root
-          MONGO_INITDB_ROOT_PASSWORD: import-ci-password
-        ports:
-          - 27017:27017
-      mysql:
-        image: mysql:8.4
-        env:
-          MYSQL_ALLOW_EMPTY_PASSWORD: yes
-          MYSQL_DATABASE: known_unittest
-        ports:
-          - 3306:3306
-        options: >-
-          --health-cmd="mysqladmin ping"
-          --health-interval=10s
-          --health-timeout=5s
-          --health-retries=5
-
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Setup PHP
-        uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.4'
-          extensions: >-
-            curl, dom, gd, json, libxml, mbstring, pdo, pdo_mysql, pdo_sqlite,
-            session, simplexml, openssl, gettext, intl, mongodb
-          tools: composer
-          coverage: none
-
-      - name: Install dependencies
-        run: composer install --prefer-dist --no-progress
-
-      - name: Start the test rig (SQLite)
-        run: composer test:up
-
-      - name: Run the import's tests (SQLite target)
-        env:
-          IDNO_TEST_MONGO_URL: mongodb://root:import-ci-password@127.0.0.1:27017/?authSource=admin
-        run: composer test -- Tests/Import --log-junit "$RUNNER_TEMP/import-sqlite.xml"
-
-      - name: Check that the end-to-end test ran (SQLite target)
-        run: php Tests/rig/mongo-import-check.php "$RUNNER_TEMP/import-sqlite.xml" SQLite
-
-      - name: Stop the test rig
-        if: always()
-        run: composer test:down
-
-      - name: Configure MySQL database
-        run: |
-          mysql -h 127.0.0.1 -uroot -e "GRANT ALL ON *.* TO 'root'@'%';"
-          cp Tests/build/config_mysql.ini configuration/config.ini
-          sed -i "s/dbuser = 'travis'/dbuser = 'root'/" configuration/config.ini
-          sed -i "s/dbhost = 'localhost'/dbhost = '127.0.0.1'/" configuration/config.ini
-
-      - name: Create the schema
-        run: APP_ENV=test APP_DEBUG=1 php bin/console idno:upgrade
-
-      - name: Start web server
-        run: |
-          # As in the MySQL job: the site at http://localhost/, PHP's built-in web server.
-          sudo systemctl stop apache2 2>/dev/null || true
-          sudo sysctl -w net.ipv4.ip_unprivileged_port_start=80
-          # The server's sessions are files in a directory of its own, as the rig's are.
-          mkdir -p "$RUNNER_TEMP/idno-sessions"
-          APP_ENV=test APP_DEBUG=1 PHP_CLI_SERVER_WORKERS=8 nohup php -d "session.save_path=$RUNNER_TEMP/idno-sessions" -S localhost:80 -t "${{ github.workspace }}" \
-            "${{ github.workspace }}/Tests/build/router.php" \
-            > "${{ github.workspace }}/php-server.log" 2>&1 &
-          for i in $(seq 1 30); do
-            if curl -s -o /dev/null http://localhost/; then
-              echo "Web server is up"
-              exit 0
-            fi
-            sleep 1
-          done
-          echo "Web server did not start"
-          cat "${{ github.workspace }}/php-server.log"
-          exit 1
-
-      - name: Run the import's tests (MySQL target)
-        env:
-          IDNO_TEST_MONGO_URL: mongodb://root:import-ci-password@127.0.0.1:27017/?authSource=admin
-        run: vendor/bin/phpunit Tests/Import --log-junit "$RUNNER_TEMP/import-mysql.xml"
-
-      - name: Check that the end-to-end test ran (MySQL target)
-        run: php Tests/rig/mongo-import-check.php "$RUNNER_TEMP/import-mysql.xml" MySQL
-
-      - name: Show web server logs on failure
-        if: failure()
-        run: |
-          tail -n 200 Tests/rig/.server.log 2>/dev/null || true
-          tail -n 200 "${{ github.workspace }}/php-server.log" 2>/dev/null || true
-
-  mail:
-    # The mail delivery test (Tests/Mail/MailpitDeliveryTest) against three real Mailpit servers (plain,
-    # STARTTLS, implicit TLS): the same script a developer runs with composer test:mail. The servers need
-    # certificates the script makes and copies in, which a service container could not be given, so the
-    # script starts them itself, in Docker, on a network of its own. It fails when the test was skipped.
-    name: Mail delivery (PHP 8.4)
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Run the mail delivery test
-        run: Tests/rig/mail.sh
-
-  s3:
-    # The file store's test (Tests/Storage/S3ServiceTest) against a real S3-compatible service: the same
-    # script a developer runs with composer test:s3. The script starts the service and the PHP container itself,
-    # in Docker, on a network of its own. It fails when the test was skipped.
-    name: S3 file storage (PHP 8.4)
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Run the S3 service test
-        run: Tests/rig/s3.sh
-
   phpunit:
     # The whole suite on MySQL 8.4, through the local test rig exactly as a developer runs it
     # (`composer test:up:mysql` starts the database in Docker, writes configuration/config.ini, creates
     # the schema and starts the web server on http://127.0.0.1:8089/; `composer test` runs PHPUnit).
-    name: PHPUnit (PHP ${{ matrix.php }} / mysql, shard ${{ matrix.shard }} of 4)
+    name: PHPUnit (PHP ${{ matrix.php }} / mysql, shard ${{ matrix.shard }} of 4) ${{ matrix.arm }}
     runs-on: ubuntu-latest
 
     strategy:
@@ -254,6 +19,7 @@ jobs:
       matrix:
         php: ['8.4']
         shard: [1, 2, 3, 4]
+        arm: [control, tmpfs, nobinlog]
 
     steps:
       - uses: actions/checkout@v7
@@ -273,6 +39,14 @@ jobs:
 
       - name: Install system packages
         run: sudo apt-get update && sudo apt-get install -y libxml2-utils
+
+      - name: Trial - arm
+        run: |
+          case "${{ matrix.arm }}" in
+            control) curl -sSf https://raw.githubusercontent.com/idno/idno/28cfe89b85b891d03eb06aee887f50281ab38eea/Tests/rig/docker-compose.yml -o Tests/rig/docker-compose.yml ;;
+            nobinlog) sed -i 's/^    tmpfs:$/    command: --skip-log-bin\n    tmpfs:/' Tests/rig/docker-compose.yml ;;
+          esac
+          cat Tests/rig/docker-compose.yml
 
       - name: Start the test rig (mysql)
         run: composer test:up:mysql
@@ -293,7 +67,7 @@ jobs:
 
   phpunit-mariadb:
     # The MySQL job on MariaDB 10.6 (the oldest MariaDB the schema supports), line for line.
-    name: PHPUnit (PHP ${{ matrix.php }} / mariadb, shard ${{ matrix.shard }} of 4)
+    name: PHPUnit (PHP ${{ matrix.php }} / mariadb, shard ${{ matrix.shard }} of 4) ${{ matrix.arm }}
     runs-on: ubuntu-latest
 
     strategy:
@@ -301,6 +75,7 @@ jobs:
       matrix:
         php: ['8.5']
         shard: [1, 2, 3, 4]
+        arm: [control, tmpfs]
 
     steps:
       - uses: actions/checkout@v7
@@ -320,6 +95,14 @@ jobs:
 
       - name: Install system packages
         run: sudo apt-get update && sudo apt-get install -y libxml2-utils
+
+      - name: Trial - arm
+        run: |
+          case "${{ matrix.arm }}" in
+            control) curl -sSf https://raw.githubusercontent.com/idno/idno/28cfe89b85b891d03eb06aee887f50281ab38eea/Tests/rig/docker-compose.yml -o Tests/rig/docker-compose.yml ;;
+            nobinlog) sed -i 's/^    tmpfs:$/    command: --skip-log-bin\n    tmpfs:/' Tests/rig/docker-compose.yml ;;
+          esac
+          cat Tests/rig/docker-compose.yml
 
       - name: Start the test rig (mariadb)
         run: composer test:up:mysql
