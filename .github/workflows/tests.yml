@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: ['*']
   push:
-    branches: [dev, stable, '2.x']
+    branches: ['trial-**']
 
 jobs:
   phpcs:
@@ -100,6 +100,11 @@ jobs:
       - name: Run PHPUnit
         run: composer test -- -c "$RUNNER_TEMP/phpunit-shard.xml"
 
+      - name: Trial - data directory
+        if: always()
+        run: |
+          docker exec idno-test-rig-db-1 df -h /var/lib/mysql || true
+          free -m
       - name: Show web server log on failure
         if: failure()
         run: tail -n 200 Tests/rig/.server.log 2>/dev/null || true
@@ -283,6 +288,11 @@ jobs:
       - name: Run PHPUnit
         run: composer test -- -c "$RUNNER_TEMP/phpunit-shard.xml"
 
+      - name: Trial - data directory
+        if: always()
+        run: |
+          docker exec idno-test-rig-db-1 df -h /var/lib/mysql || true
+          free -m
       - name: Show web server log on failure
         if: failure()
         run: tail -n 200 Tests/rig/.server.log 2>/dev/null || true
@@ -332,6 +342,11 @@ jobs:
       - name: Run PHPUnit
         run: composer test -- -c "$RUNNER_TEMP/phpunit-shard.xml"
 
+      - name: Trial - data directory
+        if: always()
+        run: |
+          docker exec idno-test-rig-db-1 df -h /var/lib/mysql || true
+          free -m
       - name: Show web server log on failure
         if: failure()
         run: tail -n 200 Tests/rig/.server.log 2>/dev/null || true
